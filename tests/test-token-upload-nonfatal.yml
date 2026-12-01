@@ -1,0 +1,36 @@
+name: Test token input triggers non-fatal dashboard upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          path: tests/fixtures/clean
+          mode: scan
+          token: skylos-test-invalid-token
+      - name: Assert action succeeded despite upload with an invalid Skylos token
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          REPORT: ${{ steps.action.outputs.report-path }}
+          COUNT: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "report-path: $REPORT"
+          echo "findings-count: $COUNT"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: upload failure should be non-fatal"
+            exit 1
+          fi
+          if [ "$REPORT" != "skylos-report.json" ] || [ ! -s "$GITHUB_WORKSPACE/$REPORT" ]; then
+            echo "FAIL: report missing"
+            exit 1
+          fi
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a non-negative integer"
+            exit 1
+          fi
+          echo "PASS"

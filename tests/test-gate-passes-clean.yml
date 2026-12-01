@@ -1,0 +1,39 @@
+name: Test gate mode passes on clean code
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Copy the clean fixture OUTSIDE the repository so Skylos does not pick up
+      # the repository's own .github/workflows (which it flags as security issues)
+      # or project config that excludes test directories.
+      - name: Stage clean fixture outside the repository
+        run: |
+          rm -rf /tmp/skylos-clean-project
+          mkdir -p /tmp/skylos-clean-project
+          cp -R "$GITHUB_WORKSPACE/tests/fixtures/clean/." /tmp/skylos-clean-project/
+          ls -la /tmp/skylos-clean-project
+      - id: action
+        uses: .
+        with:
+          path: /tmp/skylos-clean-project
+          mode: gate
+          analysis: security
+      - name: Assert gate passed
+        env:
+          GATE: ${{ steps.action.outputs.gate-passed }}
+          COUNT: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "gate-passed: $GATE"
+          echo "findings-count: $COUNT"
+          if [ "$GATE" != "true" ]; then
+            echo "FAIL: expected gate-passed 'true'"
+            exit 1
+          fi
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          echo "PASS"

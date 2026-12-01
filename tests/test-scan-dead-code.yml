@@ -1,0 +1,47 @@
+name: Test scan mode reports dead code
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Copy the fixture OUTSIDE the repository: inside the repo it lives under
+      # tests/, which Skylos (or the repo's own config) treats as test code and
+      # does not assess for dead code.
+      - name: Stage dead-code fixture outside the repository
+        run: |
+          rm -rf /tmp/skylos-deadcode-project
+          mkdir -p /tmp/skylos-deadcode-project
+          cp -R "$GITHUB_WORKSPACE/tests/fixtures/deadcode/." /tmp/skylos-deadcode-project/
+          ls -la /tmp/skylos-deadcode-project
+      - id: action
+        uses: .
+        with:
+          path: /tmp/skylos-deadcode-project
+          mode: scan
+          analysis: dead-code
+          confidence: "20"
+      - name: Assert findings-count > 0
+        env:
+          COUNT: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "findings-count: $COUNT"
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          if [ "$COUNT" -lt 1 ]; then
+            echo "FAIL: expected at least one dead code finding"
+            head -c 3000 "$GITHUB_WORKSPACE/skylos-report.json"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert report mentions an unused symbol
+        run: |
+          if ! grep -qE "never_called_function|another_unused_function|UnusedClass|unused_method" "$GITHUB_WORKSPACE/skylos-report.json"; then
+            echo "FAIL: report does not mention any unused fixture symbol"
+            head -c 3000 "$GITHUB_WORKSPACE/skylos-report.json"
+            exit 1
+          fi
+          echo "PASS"
