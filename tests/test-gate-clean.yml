@@ -1,0 +1,48 @@
+name: Test gate mode passes on clean code
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Skylos resolves the project root above the scan path and also audits
+      # that repository's .github/workflows. Scanning tests/fixtures/clean in
+      # place therefore picks up this repo's own workflow findings. Copy the
+      # clean fixture into an isolated project outside the workspace instead.
+      - name: Prepare isolated clean project
+        id: prep
+        run: |
+          DEST="${RUNNER_TEMP:-/tmp}/skylos-clean-project"
+          rm -rf "$DEST"
+          mkdir -p "$DEST"
+          cp -R "$GITHUB_WORKSPACE/tests/fixtures/clean/." "$DEST/"
+          cd "$DEST"
+          git init -q .
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          git add -A
+          git commit -q -m "clean fixture"
+          ls -la "$DEST"
+          echo "dir=$DEST" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          path: ${{ steps.prep.outputs.dir }}
+          mode: gate
+      - name: Assert gate passed
+        env:
+          GATE: ${{ steps.action.outputs.gate-passed }}
+          COUNT: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "gate-passed: $GATE"
+          echo "findings-count: $COUNT"
+          if [ "$GATE" != "true" ]; then
+            echo "FAIL: expected gate-passed 'true'"
+            exit 1
+          fi
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a non-negative integer"
+            exit 1
+          fi
+          echo "PASS"
