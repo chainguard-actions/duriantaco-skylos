@@ -1,0 +1,58 @@
+name: Test token input (upload failure is non-fatal)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create clean Python sample
+        run: |
+          mkdir -p token-target
+          cat > token-target/app.py <<'EOF'
+          def greet(name):
+              return "Hello, " + name
+
+
+          def main():
+              print(greet("world"))
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+      - id: action
+        uses: .
+        with:
+          path: token-target
+          mode: scan
+          # Not a valid Skylos Cloud token: the dashboard upload step must
+          # attempt the upload and treat its failure as non-fatal.
+          token: skylos-test-invalid-token
+      - name: Assert outputs
+        env:
+          REPORT: ${{ steps.action.outputs.report-path }}
+          COUNT: ${{ steps.action.outputs.findings-count }}
+          GATE: ${{ steps.action.outputs.gate-passed }}
+        run: |
+          echo "report-path: $REPORT"
+          echo "findings-count: $COUNT"
+          echo "gate-passed: $GATE"
+          if [ "$REPORT" != "skylos-report.json" ]; then
+            echo "FAIL: expected report-path 'skylos-report.json'"
+            exit 1
+          fi
+          if [ ! -s "$REPORT" ]; then
+            echo "FAIL: report file missing or empty"
+            exit 1
+          fi
+          python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$REPORT" || { echo "FAIL: report is not valid JSON"; exit 1; }
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          if [ -n "$GATE" ]; then
+            echo "FAIL: gate should not run in scan mode, got '$GATE'"
+            exit 1
+          fi
+          echo "PASS"
