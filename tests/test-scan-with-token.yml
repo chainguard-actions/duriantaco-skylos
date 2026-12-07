@@ -1,0 +1,62 @@
+name: Test scan mode with a Skylos API token (upload is non-fatal)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create sample project
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/skylos-sample-token"
+          cat > "$GITHUB_WORKSPACE/skylos-sample-token/app.py" <<'EOF'
+          import json
+
+
+          def used():
+              return json.dumps({"a": 1})
+
+
+          if __name__ == "__main__":
+              print(used())
+          EOF
+      - id: action
+        uses: .
+        with:
+          path: skylos-sample-token
+          mode: scan
+          analysis: dead-code
+          token: skylos-test-invalid-token
+      - name: Assert outputs
+        env:
+          COUNT: ${{ steps.action.outputs.findings-count }}
+          REPORT: ${{ steps.action.outputs.report-path }}
+          GATE: ${{ steps.action.outputs.gate-passed }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "findings-count: $COUNT"
+          echo "report-path: $REPORT"
+          echo "gate-passed: $GATE"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: scan mode with a token should not fail (upload failure is non-fatal)"
+            exit 1
+          fi
+          if [ "$REPORT" != "skylos-report.json" ]; then
+            echo "FAIL: expected report-path 'skylos-report.json'"
+            exit 1
+          fi
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          if [ -n "$GATE" ]; then
+            echo "FAIL: gate-passed should be empty in scan mode"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/$REPORT" ]; then
+            echo "FAIL: report file not found"
+            exit 1
+          fi
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d, dict)' "$GITHUB_WORKSPACE/$REPORT" || { echo "FAIL: report is not a valid JSON object"; exit 1; }
+          echo "PASS"

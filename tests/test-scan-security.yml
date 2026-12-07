@@ -1,0 +1,55 @@
+name: Test scan mode detects security issues
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create sample project with insecure code
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/skylos-sample-insecure"
+          cat > "$GITHUB_WORKSPACE/skylos-sample-insecure/app.py" <<'EOF'
+          import subprocess
+          import sys
+
+
+          def run(cmd):
+              subprocess.call(cmd, shell=True)
+
+
+          def calc(expr):
+              return eval(expr)
+
+
+          if __name__ == "__main__":
+              run(sys.argv[1])
+              print(calc(sys.argv[2]))
+          EOF
+      - id: action
+        uses: .
+        with:
+          path: skylos-sample-insecure
+          mode: scan
+          analysis: security
+      - name: Assert security findings reported
+        env:
+          COUNT: ${{ steps.action.outputs.findings-count }}
+          REPORT: ${{ steps.action.outputs.report-path }}
+        run: |
+          echo "findings-count: $COUNT"
+          echo "report-path: $REPORT"
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          if [ "$COUNT" -lt 1 ]; then
+            echo "FAIL: expected at least one security finding"
+            exit 1
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/skylos-report.json" ]; then
+            echo "FAIL: report file not found"
+            exit 1
+          fi
+          python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$GITHUB_WORKSPACE/skylos-report.json" || { echo "FAIL: invalid JSON"; exit 1; }
+          echo "PASS"

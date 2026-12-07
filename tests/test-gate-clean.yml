@@ -1,0 +1,49 @@
+name: Test gate mode passes on clean code (dead-code analysis)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create clean sample project
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/skylos-sample-clean"
+          cat > "$GITHUB_WORKSPACE/skylos-sample-clean/app.py" <<'EOF'
+          def add(a, b):
+              return a + b
+
+
+          if __name__ == "__main__":
+              print(add(1, 2))
+          EOF
+      # Only dead-code analysis: security analysis also inspects the repository's
+      # own .github/workflows and would fail the gate regardless of the sample.
+      - id: action
+        uses: .
+        with:
+          path: skylos-sample-clean
+          mode: gate
+          analysis: dead-code
+      - name: Assert gate passed
+        env:
+          GATE: ${{ steps.action.outputs.gate-passed }}
+          COUNT: ${{ steps.action.outputs.findings-count }}
+          REPORT: ${{ steps.action.outputs.report-path }}
+        run: |
+          echo "gate-passed: $GATE"
+          echo "findings-count: $COUNT"
+          echo "report-path: $REPORT"
+          if [ "$GATE" != "true" ]; then
+            echo "FAIL: expected gate-passed 'true'"
+            exit 1
+          fi
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          if [ "$REPORT" != "skylos-report.json" ] || [ ! -f "$GITHUB_WORKSPACE/skylos-report.json" ]; then
+            echo "FAIL: report missing"
+            exit 1
+          fi
+          echo "PASS"
