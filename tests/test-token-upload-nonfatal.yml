@@ -1,0 +1,46 @@
+name: Test token input triggers non-fatal dashboard upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        timeout-minutes: 20
+        with:
+          path: tests/fixtures/clean
+          mode: scan
+          token: skylos-invalid-test-token
+      - name: Assert step succeeded despite invalid upload token
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: upload failure should be non-fatal"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert report-path output
+        env:
+          ACTUAL: ${{ steps.action.outputs.report-path }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "skylos-report.json" ]; then
+            echo "FAIL: expected 'skylos-report.json'"
+            exit 1
+          fi
+          python3 -c 'import json; json.load(open("skylos-report.json"))' || { echo "FAIL: invalid JSON"; exit 1; }
+          echo "PASS"
+      - name: Assert findings-count is numeric
+        env:
+          ACTUAL: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "actual: $ACTUAL"
+          if ! [[ "$ACTUAL" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not a number"
+            exit 1
+          fi
+          echo "PASS"

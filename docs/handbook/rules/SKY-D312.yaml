@@ -1,0 +1,203 @@
+id: SKY-D312
+title: JavaScript install runs dependency scripts in CI
+family: ci-cd
+severity: HIGH
+severity_note: >-
+  The catalog lists HIGH. An install that allows dependency scripts
+  reports MEDIUM. An unresolved Bun default trust list is a LOW review item.
+languages: [GitHub Actions workflows, composite actions]
+gate:
+  full: counted
+  note: Unresolved Bun trust-list reviews stay outside gate counts.
+
+what_it_is: >-
+  `npm ci`, `npm install`, `yarn install`, `pnpm install` and
+  `bun install` can run each dependency's lifecycle scripts, such as
+  `postinstall`, while installing. SKY-D312 reports installs in a workflow
+  `run:` block when the effective package-manager policy allows scripts.
+
+why_it_matters: >-
+  A compromised dependency's `postinstall` script runs inside the job,
+  where it can read the job's token, secrets and OIDC token. Several npm
+  attacks stole publish tokens from CI exactly this way, then used them to
+  release infected versions of other packages.
+
+flagged_example:
+  language: yaml
+  filename: .github/workflows/release.yml
+  expect_line: 24
+  code: |
+    name: Release
+    on:
+      push:
+        tags: ["v*"]
+    permissions:
+      contents: read
+    jobs:
+      publish:
+        name: Publish to npm
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        environment: npm
+        permissions:
+          contents: read
+          id-token: write
+        steps:
+          - uses: actions/checkout@v4
+            with:
+              persist-credentials: false
+          - uses: actions/setup-node@v4
+            with:
+              node-version: 22
+              registry-url: https://registry.npmjs.org
+          - run: npm ci
+          - run: npm run build
+          - run: npm publish --provenance --access public
+
+not_flagged_example:
+  language: yaml
+  filename: .github/workflows/release.yml
+  code: |
+    name: Release
+    on:
+      push:
+        tags: ["v*"]
+    permissions:
+      contents: read
+    jobs:
+      publish:
+        name: Publish to npm
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        environment: npm
+        permissions:
+          contents: read
+          id-token: write
+        steps:
+          - uses: actions/checkout@v4
+            with:
+              persist-credentials: false
+          - uses: actions/setup-node@v4
+            with:
+              node-version: 22
+              registry-url: https://registry.npmjs.org
+          - run: |
+              npm ci --ignore-scripts
+              npm rebuild esbuild
+          - run: npm run build
+          - run: npm publish --provenance --access public
+  why: >-
+    Install scripts are off, and the one dependency that needs its build
+    step is rebuilt by name. `npm run build` runs the project's own script
+    from `package.json`, which is reviewed with the repository; the rule
+    only looks at installs.
+
+how_skylos_decides:
+  - >-
+    Reads workflow files under `.github/workflows` and composite actions
+    (`action.yml`, `action.yaml`). Every `run:` block is checked, in any
+    job, whatever its trigger or permissions.
+  - >-
+    Looks at lines that start (after spaces) with `npm`, `pnpm`, `yarn`
+    or `bun` followed by `ci` or `install`. `--ignore-scripts` before any
+    ` #` comment on that line clears it.
+  - >-
+    In a workflow, the project is the nearest folder with a
+    `package.json` at or above the effective `working-directory`.
+    For Bun, explicit `trustedDependencies` entries allow scripts and an
+    empty list keeps them blocked. `install.ignoreScripts = true` in
+    `bunfig.toml` disables them. When there are dependencies and the
+    project's list is absent, the built-in approvals depend on the Bun
+    version and lockfile. Skylos keeps that case visible for LOW review.
+  - >-
+    For pnpm, uses the `version` of an earlier `pnpm/action-setup` step
+    or the project's `packageManager` field. For pnpm 10 and later,
+    dependency scripts are blocked by default. Skylos checks
+    `dangerouslyAllowAllBuilds`, true `allowBuilds` entries, the pnpm 10
+    settings `onlyBuiltDependencies` and `onlyBuiltDependenciesFile`,
+    and `permissions` entries with `build: true` in newer configurations.
+    An older or unknown pnpm version does not establish a default block.
+  - >-
+    Also checks `ignore-scripts=true` in `.npmrc`, the applicable
+    `npm_config_ignore_scripts` environment setting, `ignore-scripts true`
+    in `.yarnrc` and `enableScripts: false` in `.yarnrc.yml`. A composite
+    action reads repository policy when a workflow in that repository calls
+    it locally from under `.github`. Other composite actions and global
+    installs use the command and environment available to the check.
+  - >-
+    Reports at most one install per `run:` block. An install that allows
+    scripts takes precedence over an unresolved Bun policy.
+
+source_refs:
+  - path: skylos/rules/config/cicd/github_actions.py
+    symbol: "def _scan_js_install_scripts("
+  - path: skylos/rules/config/cicd/install_scripts.py
+    symbol: "INSTALL_COMMAND_RE = re.compile("
+    note: the install-command pattern.
+  - path: skylos/rules/config/cicd/install_scripts.py
+    symbol: "def runs_dependency_scripts("
+  - path: test/test_github_actions_security.py
+    symbol: "def test_github_actions_scanner_detects_issue_derived_hardening_gaps"
+
+fix:
+  explanation: >-
+    Install with `--ignore-scripts`. If a dependency really needs its
+    install step (a native module, `esbuild`), run `npm rebuild <name>`
+    for that package only, after reviewing it.
+  filename: .github/workflows/release.yml
+  code: |
+    name: Release
+    on:
+      push:
+        tags: ["v*"]
+    permissions:
+      contents: read
+    jobs:
+      publish:
+        name: Publish to npm
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        environment: npm
+        permissions:
+          contents: read
+          id-token: write
+        steps:
+          - uses: actions/checkout@v4
+            with:
+              persist-credentials: false
+          - uses: actions/setup-node@v4
+            with:
+              node-version: 22
+              registry-url: https://registry.npmjs.org
+          - run: npm ci --ignore-scripts
+          - run: npm run build
+          - run: npm publish --provenance --access public
+
+false_alarms_and_suppression:
+  misfires:
+    - >-
+      `npm config set ignore-scripts true` in an earlier step, and a pnpm
+      version set only in `engines`, are not seen.
+    - >-
+      Installs that do not start the line (`cd web && npm ci`), `npm i`
+      and a bare `yarn` are missed; `cd` inside the block does not change
+      the project that is read.
+  suppress:
+    - check: inline
+      text: >-
+        Put `# skylos: ignore[SKY-D312] <reason>` on the reported line or
+        on the line directly above it, one rule per marker. In a multi-line
+        `run:` block the marker can be a shell comment.
+      language: yaml
+      code: |
+        run: |
+          # skylos: ignore[SKY-D312] test job, no secrets or write token
+          npm ci
+    - check: config
+      text: >-
+        `[tool.skylos] ignore = ["SKY-D312"]` turns the rule off for the
+        whole project. A baseline also works, but it records the absolute
+        file path and line, so it stops matching when the checkout moves or
+        lines above the finding change.
+
+related: [SKY-D341, SKY-D371, SKY-D309, SKY-D310]
