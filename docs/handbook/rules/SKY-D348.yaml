@@ -1,0 +1,235 @@
+id: SKY-D348
+title: Insecure temporary filename
+family: security
+severity: HIGH
+languages: [Python, TypeScript, JavaScript]
+gate:
+  full: counted
+cwe: [CWE-377]
+
+what_it_is: >-
+  The shared temporary folder (`/tmp` on Linux and macOS) can be written by
+  every user and process on the machine. SKY-D348 reports Python code that
+  picks a temporary name first and creates the file later, with
+  `tempfile.mktemp()`, or that reuses a fixed, guessable folder under `/tmp`
+  with `exist_ok=True`. In TypeScript and JavaScript it reports a fixed path
+  under `os.tmpdir()` that is written without an exclusive flag, or created
+  as a folder with `recursive: true`.
+
+why_it_matters: >-
+  Between choosing the name and opening it, another local user can create
+  that path as a symlink to a file of yours, such as `~/.ssh/authorized_keys`.
+  Your program then writes into their target, or reads the data they
+  planted. A fixed folder like `/tmp/report-export` can simply be created by
+  someone else first.
+
+flagged_example:
+  language: python
+  filename: app/pdf.py
+  expect_line: 6
+  code: |
+    import subprocess
+    import tempfile
+
+
+    def render_pdf(html):
+        path = tempfile.mktemp(suffix=".html")
+        with open(path, "w") as handle:
+            handle.write(html)
+        subprocess.run(["wkhtmltopdf", path, path + ".pdf"], check=True)
+        return path + ".pdf"
+
+not_flagged_example:
+  language: python
+  filename: app/pdf.py
+  code: |
+    import subprocess
+    import tempfile
+
+
+    def render_pdf(html):
+        with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False) as handle:
+            handle.write(html)
+        subprocess.run(["wkhtmltopdf", handle.name, handle.name + ".pdf"], check=True)
+        return handle.name + ".pdf"
+  why: >-
+    `NamedTemporaryFile()` creates and opens the file in one step, with a
+    random name and owner-only permissions, so nobody can slip a symlink in
+    first. Only `mktemp()` is reported among the `tempfile` functions.
+
+more_examples:
+  - flagged:
+      language: python
+      filename: app/export.py
+      expect_line: 7
+      code: |
+        import os
+        import tempfile
+
+
+        def export_report(rows):
+            work_dir = os.path.join(tempfile.gettempdir(), "report-export")
+            os.makedirs(work_dir, exist_ok=True)
+            path = os.path.join(work_dir, "report.csv")
+            with open(path, "w") as handle:
+                handle.writelines(rows)
+            return path
+    not_flagged:
+      language: python
+      filename: app/export.py
+      code: |
+        import os
+        import tempfile
+
+
+        def export_report(rows):
+            work_dir = tempfile.mkdtemp(prefix="report-export-")
+            path = os.path.join(work_dir, "report.csv")
+            with open(path, "w") as handle:
+                handle.writelines(rows)
+            return path
+      why: >-
+        `mkdtemp()` creates a new folder with a random name that only the
+        current user can open. The flagged version accepts a folder that
+        any local user could have created, or replaced with a symlink,
+        before the program ran.
+  - flagged:
+      language: typescript
+      filename: src/cache.ts
+      expect_line: 8
+      code: |
+        import { mkdirSync, writeFileSync } from "node:fs";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+
+        const CACHE_DIR = join(tmpdir(), "report-cache");
+
+        export function saveReport(json: string): string {
+          mkdirSync(CACHE_DIR, { recursive: true });
+          const file = join(CACHE_DIR, "report.json");
+          writeFileSync(file, json, { flag: "wx" });
+          return file;
+        }
+    not_flagged:
+      language: typescript
+      filename: src/cache.ts
+      code: |
+        import { mkdtempSync, writeFileSync } from "node:fs";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+
+        export function saveReport(json: string): string {
+          const dir = mkdtempSync(join(tmpdir(), "report-cache-"));
+          const file = join(dir, "report.json");
+          writeFileSync(file, json);
+          return file;
+        }
+      why: >-
+        `mkdtempSync()` adds random characters to the prefix and creates
+        a new folder only the current user can open, so the file inside
+        it cannot be planted. The flagged version accepts a
+        `report-cache` folder, or a symlink in its place, that another
+        user made first. The write itself opens with flag `wx`, which
+        fails on an existing path, so only the folder is reported there.
+
+how_skylos_decides:
+  - >-
+    Reports every call to `tempfile.mktemp()`, resolved through imports, as
+    HIGH.
+  - >-
+    Finds `os.makedirs(path, exist_ok=True)` and `Path(...).mkdir(...,
+    exist_ok=True)`, with `exist_ok` given as a literal `True`.
+  - >-
+    Reports the call when the path is a fixed folder under the shared
+    temporary root: a literal `/tmp` or `/var/tmp`, or
+    `tempfile.gettempdir()`, followed by constant names through
+    `os.path.join()`, `Path(...) / "name"`, `joinpath()`, `+` or an f-string,
+    local names, `self` attributes set in the same function and `a or
+    default` fallbacks.
+  - >-
+    Leaves the path alone when any part after the root is random,
+    caller-supplied or unknown, because such a name cannot be guessed in
+    advance.
+  - >-
+    In TypeScript and JavaScript, the root is `os.tmpdir()` (or `tmpdir`
+    imported from `os` or `node:os`); a literal `/tmp` is not read. Parts
+    after it are string and number literals, names bound once to one of
+    them (module constants), `process.pid` and `path.sep`, joined with
+    `path.join`, `path.resolve`, `+` or a template literal. Names are
+    resolved by scope, so a parameter or local that shadows `os`, `fs` or
+    `path` is not mistaken for the module.
+  - >-
+    Reports, HIGH, `writeFile`, `writeFileSync`, `appendFile`,
+    `appendFileSync` and `createWriteStream` (from `fs`, `fs/promises`,
+    `fs.promises`, `graceful-fs` or `fs-extra`) unless the options set a
+    flag with `x`, `open` or `openSync` with a literal write flag, and
+    `mkdir` or `mkdirSync` with a literal `recursive: true`. Options held
+    in a variable, a spread or a non-literal flag are left alone, as are
+    reads and test files.
+
+source_refs:
+  - path: skylos/rules/danger/calls.py
+    symbol: "\"tempfile.mktemp\": ("
+  - path: skylos/rules/danger/python_security_gaps.py
+    symbol: "def _shared_temp_path"
+  - path: skylos/rules/danger/python_security_gaps.py
+    symbol: "def _created_directory"
+  - path: skylos/rules/danger/python_security_gaps.py
+    symbol: "def _temp_root"
+  - path: skylos/visitors/languages/typescript/temp_paths.py
+    symbol: "def temp_path("
+  - path: skylos/visitors/languages/typescript/temp_paths.py
+    symbol: "def unsafe_use("
+
+fix:
+  explanation: >-
+    Let `tempfile` create the file or folder for you, in one step, with a
+    random name: `NamedTemporaryFile()`, `mkstemp()`, `mkdtemp()` or
+    `TemporaryDirectory()`. Put fixed file names inside that private folder.
+  filename: app/pdf.py
+  code: |
+    import os
+    import subprocess
+    import tempfile
+
+
+    def render_pdf(html, out_dir):
+        with tempfile.TemporaryDirectory() as work:
+            page = os.path.join(work, "page.html")
+            with open(page, "w") as handle:
+                handle.write(html)
+            pdf = os.path.join(out_dir, "page.pdf")
+            subprocess.run(["wkhtmltopdf", page, pdf], check=True)
+        return pdf
+
+false_alarms_and_suppression:
+  misfires:
+    - >-
+      A single-user container or CI job where nobody else can write `/tmp`
+      is still reported; the code is still unsafe on a shared machine.
+    - >-
+      `mktemp()` used only to invent a name that is passed to a tool which
+      creates the file exclusively itself is reported the same way.
+    - >-
+      In TypeScript and JavaScript, a write to a literal `/tmp/...` path,
+      a name built from a function parameter or a package version, and
+      `fs-extra` helpers such as `ensureDir` and `outputFile` are not
+      reported.
+  suppress:
+    - check: inline
+      text: >-
+        Mark a reviewed line and say why. A bare `# noqa` does not hide HIGH
+        security findings.
+      language: python
+      code: |
+        path = tempfile.mktemp()  # skylos: ignore[SKY-D348] socket path, bind() fails if taken
+    - check: baseline
+      text: >-
+        Accept the findings you already have with `skylos baseline .`, then
+        scan with `--baseline` so only new ones are listed.
+    - check: config
+      text: >-
+        `[tool.skylos] ignore = ["SKY-D348"]` turns the rule off for the
+        whole project.
+
+related: [SKY-D324, SKY-D325, SKY-D200]

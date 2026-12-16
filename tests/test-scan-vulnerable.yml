@@ -1,0 +1,36 @@
+name: Test scan mode reports security findings without failing
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          path: tests/fixtures/vulnerable
+          mode: scan
+          analysis: dead-code security
+      - name: Assert findings were reported
+        env:
+          ACTUAL: ${{ steps.action.outputs.findings-count }}
+        run: |
+          echo "actual: $ACTUAL"
+          if ! [[ "$ACTUAL" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not numeric"
+            exit 1
+          fi
+          if [ "$ACTUAL" -lt 1 ]; then
+            echo "FAIL: expected at least one finding for vulnerable code"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert report mentions the vulnerable file
+        run: |
+          if ! grep -q "app.py" skylos-report.json; then
+            echo "FAIL: report does not reference app.py"
+            head -c 2000 skylos-report.json
+            exit 1
+          fi
+          echo "PASS"

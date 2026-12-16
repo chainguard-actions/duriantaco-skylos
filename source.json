@@ -1,6 +1,12 @@
 {
   "owner": "duriantaco",
   "repo": "skylos",
-  "version": "",
-  "url": "https://github.com/duriantaco/skylos"
+  "version": "v5.12.2",
+  "commit_sha": "6ba2625ae255ebbde3a8618331f50314ea54412e",
+  "url": "https://github.com/duriantaco/skylos",
+  "policy_sha": "d636be7e43ef829af6e853da6b3c7566db9f72fe",
+  "test_policy_sha": "843adf9e4b8f85d0c08b27b9d0b09dd094b54702",
+  "test_agent_version": "2",
+  "harden_agent_version": "2",
+  "dependency_fingerprint": "sha256:ba6e87d7b74ba9fc7e2b6a1cd84c5eda2d6be119ac43c811869e1fba4791b788"
 }

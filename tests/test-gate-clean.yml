@@ -1,0 +1,78 @@
+name: Test gate mode on clean code
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Skylos also checks the repository's own .github/workflows files (which
+      # contain findings, and the repo pyproject sets max_security=0), so the
+      # gate result for the whole repo is not under the test's control. The
+      # step may fail; we assert that gate-passed agrees with the outcome and
+      # that the clean fixture itself produced no findings.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          path: tests/fixtures/clean
+          mode: gate
+      - name: Assert gate-passed is consistent with step outcome
+        env:
+          PASSED: ${{ steps.action.outputs.gate-passed }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "gate-passed: $PASSED outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ "$PASSED" != "true" ]; then
+              echo "FAIL: step succeeded but gate-passed is '$PASSED'"
+              exit 1
+            fi
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ "$PASSED" != "false" ]; then
+              echo "FAIL: step failed but gate-passed is '$PASSED' (expected 'false')"
+              exit 1
+            fi
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert findings-count matches report and clean fixture has no findings
+        env:
+          COUNT: ${{ steps.action.outputs.findings-count }}
+          REPORT: ${{ steps.action.outputs.report-path }}
+        run: |
+          echo "count: $COUNT report: $REPORT"
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "FAIL: findings-count is not numeric"
+            exit 1
+          fi
+          if [ ! -f "$REPORT" ]; then
+            echo "FAIL: report file '$REPORT' not found"
+            exit 1
+          fi
+          python3 - "$REPORT" <<'EOF'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          hits = []
+          def walk(o):
+              if isinstance(o, dict):
+                  if any("rule" in k.lower() for k in o):
+                      for k, v in o.items():
+                          if isinstance(v, str) and "fixtures/clean" in v:
+                              hits.append(o)
+                              break
+                  for v in o.values():
+                      walk(v)
+              elif isinstance(o, list):
+                  for v in o:
+                      walk(v)
+          walk(data)
+          if hits:
+              print("FAIL: findings reported in the clean fixture:")
+              for h in hits:
+                  print(json.dumps(h)[:300])
+              sys.exit(1)
+          print("PASS: no findings in tests/fixtures/clean")
+          EOF
