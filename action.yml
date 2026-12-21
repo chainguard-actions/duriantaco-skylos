@@ -349,38 +349,38 @@ runs:
           echo "::notice::Skylos Cloud upload skipped: no token input and no GitHub OIDC. To upload, add permissions: id-token: write (with the Skylos GitHub App installed) or the token input."
           exit 0
         fi
-        FLAGS=""
+        FLAGS=()
         if echo "$SKYLOS_ANALYSIS" | grep -q "security"; then
-          FLAGS="$FLAGS --danger"
+          FLAGS+=(--danger)
         fi
         if echo "$SKYLOS_ANALYSIS" | grep -q "quality"; then
-          FLAGS="$FLAGS --quality"
+          FLAGS+=(--quality)
         fi
         if echo "$SKYLOS_ANALYSIS" | grep -q "ai-defects"; then
-          FLAGS="$FLAGS --ai-defects"
+          FLAGS+=(--ai-defects)
         fi
         if echo "$SKYLOS_ANALYSIS" | grep -q "secrets"; then
-          FLAGS="$FLAGS --secrets"
+          FLAGS+=(--secrets)
         fi
         if [[ "$SKYLOS_ANALYSIS" =~ (^|[[:space:]])(dependency|dependencies|sca)($|[[:space:]]) ]]; then
-          FLAGS="$FLAGS --sca"
+          FLAGS+=(--sca)
         fi
 
         # Plan 7.3: AI evidence levels ride along with the upload (display only).
         if [ "$SKYLOS_VERIFY_SECURITY" = "true" ]; then
-          FLAGS="$FLAGS --verify-security"
+          FLAGS+=(--verify-security)
           if [ -n "$SKYLOS_VERIFY_MODEL_INPUT" ]; then
             if [[ ! "$SKYLOS_VERIFY_MODEL_INPUT" =~ ^[A-Za-z0-9._:/-]{1,100}$ ]]; then
               echo "::error::verify-model may only contain letters, digits and . _ : / -"
               exit 2
             fi
-            FLAGS="$FLAGS --verify-model $SKYLOS_VERIFY_MODEL_INPUT"
+            FLAGS+=(--verify-model "$SKYLOS_VERIFY_MODEL_INPUT")
           fi
         fi
 
         python -I -m skylos.cli "$SKYLOS_PATH" \
           --confidence "$SKYLOS_CONFIDENCE" \
-          $FLAGS \
+          "${FLAGS[@]}" \
           --upload || echo "Upload failed (non-fatal)"
 
     - name: Post GitHub Annotations
