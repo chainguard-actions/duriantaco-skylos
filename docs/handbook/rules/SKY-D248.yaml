@@ -1,0 +1,165 @@
+id: SKY-D248
+title: Hard-coded localhost URL
+family: quality
+severity: LOW
+languages: [TypeScript/JavaScript]
+gate:
+  full: listed
+  note: >-
+    This is informational portability advice. It keeps the SKY-D248 ID and
+    stays outside security and quality gate counts.
+run_with: '`skylos . --quality`'
+
+what_it_is: >-
+  SKY-D248 reports a string in TypeScript or JavaScript code that starts
+  with a loopback address: `http://localhost`, `http://127.0.0.1` or
+  `http://0.0.0.0` (or the `https://` forms). Such a URL only works on the
+  developer's own machine, so it usually means a host that should come from
+  configuration was typed into the code.
+
+why_it_matters: >-
+  A production build with `http://localhost:8080/api` sends requests to
+  each user's own computer. The request may fail or reach another local
+  service. Deployment configuration lets each environment choose its host.
+
+flagged_example:
+  language: typescript
+  filename: src/api/client.ts
+  expect_line: 1
+  code: |
+    const API_BASE_URL = "http://localhost:8080/api";
+
+    export async function fetchInvoices(customerId: string): Promise<Response> {
+      const id = encodeURIComponent(customerId);
+      return fetch(`${API_BASE_URL}/customers/${id}/invoices`);
+    }
+
+not_flagged_example:
+  language: typescript
+  filename: src/api/client.ts
+  code: |
+    const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:8080/api";
+
+    export async function fetchInvoices(customerId: string): Promise<Response> {
+      const id = encodeURIComponent(customerId);
+      return fetch(`${API_BASE_URL}/customers/${id}/invoices`);
+    }
+  why: >-
+    The localhost URL is only the fallback after `??` when
+    `process.env.API_BASE_URL` is not set. The real host comes from the
+    environment, so Skylos treats the literal as a development default.
+
+how_skylos_decides:
+  - >-
+    Runs with `--quality` on TypeScript and JavaScript files. It reads
+    string literals and template literals for loopback URLs.
+  - >-
+    Reports the string when it starts (ignoring case) with `http://localhost`,
+    `http://127.0.0.1`, `http://0.0.0.0` or the same three with `https://`.
+    A template whose port is a constant, such as
+    `` `http://localhost:${API_PORT}/api` `` with `const API_PORT = 8080`,
+    counts like the literal.
+  - >-
+    Skips files in test folders (`test`, `tests`, `__tests__`) and test file
+    names (`*.test.ts`, `*.spec.js` and similar), as well as known test
+    runner configuration files.
+  - >-
+    Skips a localhost literal that is only the base of `new URL(value,
+    'https://localhost')`, directly, as a ternary branch, or through a
+    `const` whose every use is that base: it parses a relative path and is
+    never contacted.
+  - >-
+    Skips the literal when it is the right-hand side of `??` or `||` and the
+    left-hand side is an environment lookup: `process.env.X`,
+    `process.env["X"]`, `import.meta.env.X`, `Bun.env.X`, `Deno.env.get("X")`
+    or a `??`/`||` chain of them. The lookup must be the real global: a local
+    variable named `process`, or code that reassigns `process.env`, cancels
+    this proof.
+  - >-
+    Skips a URL in the `proxy` table of a dev-server option (Vite `server` or
+    `preview`, webpack and Vue CLI `devServer`): only the local development
+    server forwards to it, and it is not part of the build. Other options in
+    the same config file, such as Vite `define`, are still read.
+  - >-
+    Skips a template whose port the code learns at run time, such as
+    `` `http://127.0.0.1:${port}/health` `` with `port` from a started
+    server, an argument or `process.env.PORT`, in a file that runs in Node
+    and never in a browser: it starts with a `#!` line, imports a Node
+    built-in module (`node:*`, `fs`, `http`, `child_process` and others) or
+    imports `server-only`. Such code reaches its own machine on purpose.
+  - >-
+    Does not look at other private addresses such as `http://10.0.0.12` or
+    internal host names, and does not read Python or other languages.
+
+source_refs:
+  - path: skylos/visitors/languages/typescript/danger.py
+    symbol: "_INTERNAL_URL_PREFIXES = ("
+    note: the six loopback prefixes.
+  - path: skylos/visitors/languages/typescript/danger.py
+    symbol: "def scan_portability_advice("
+    note: the advisory and its test-file exclusions.
+  - path: skylos/visitors/languages/typescript/danger.py
+    symbol: "def _internal_url_is_reported("
+    note: the skipped shapes.
+  - path: skylos/visitors/languages/typescript/danger.py
+    symbol: "def _is_environment_default("
+  - path: skylos/visitors/languages/typescript/danger.py
+    symbol: "def _is_environment_lookup("
+  - path: test/test_security_lookalike_precision.py
+    symbol: "def test_localhost_default_after_env_lookup_is_not_reported"
+
+fix:
+  explanation: >-
+    Read the host from configuration and fail at start-up when it is missing,
+    so a build never silently falls back to a developer address. Keep any
+    localhost default in local tooling (`.env.development`, test setup)
+    instead of the shipped code.
+  filename: src/api/client.ts
+  code: |
+    const API_BASE_URL = process.env.API_BASE_URL;
+    if (!API_BASE_URL) {
+      throw new Error("API_BASE_URL is not set");
+    }
+
+    export async function fetchInvoices(customerId: string): Promise<Response> {
+      const id = encodeURIComponent(customerId);
+      return fetch(`${API_BASE_URL}/customers/${id}/invoices`);
+    }
+
+false_alarms_and_suppression:
+  misfires:
+    - >-
+      Development-only code outside a test folder, such as a Storybook or
+      Playwright setup file or a dev-server setting other than its proxy
+      table, is reported.
+    - >-
+      A local service default kept in a constant table, such as
+      `{ ollama: "http://127.0.0.1:11434" }`, is reported even when users
+      can change it in settings.
+    - >-
+      A ternary such as `isProd ? "https://api.example.com" :
+      "http://localhost:3000"` is reported: only the `??`/`||` fallback
+      after an environment lookup is accepted.
+    - >-
+      `config.apiUrl ?? "http://localhost:3000"` is reported, because
+      `config` is not one of the recognised environment objects.
+    - >-
+      Missed: private network addresses (`http://10.0.0.12`,
+      `http://192.168.1.5`) and internal host names are not checked.
+  suppress:
+    - check: inline
+      text: >-
+        Mark a reviewed line with a comment on the same line.
+      language: typescript
+      code: |
+        const DEV_PROXY = "http://localhost:5173"; // skylos: ignore[SKY-D248] vite dev only
+    - check: config
+      text: >-
+        `[tool.skylos] ignore = ["SKY-D248"]` turns the rule off for the whole
+        project.
+    - check: baseline
+      text: >-
+        `skylos baseline .` and then `--baseline` accept the URLs you already
+        have and report only new ones.
+
+related: [SKY-S101, SKY-D216]
